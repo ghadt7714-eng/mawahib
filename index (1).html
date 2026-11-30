@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>منصة مواهب</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide-react@0.383.0/dist/umd/lucide-react.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.25.6/babel.min.js"></script>
+<style>body{font-family:'Tajawal','Segoe UI',Tahoma,sans-serif;margin:0}</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+/* =====================================================
+   1) الإعدادات: ضعي قيمتي مشروعك هنا (Project Settings ثم API)
+   مفتاح anon آمن للواجهة لأن الحماية على الجداول (RLS)،
+   أما مفتاح service_role فلا يوضع هنا أبداً.
+   ===================================================== */
+const SUPABASE_URL ="https://puureummxhpursjuucbn.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_1cCjDKQhL9ZBE_Ro5HJzFA_ZTD3doCi";
+
+// أسماء معاملات الدوال المخزنة (عدّليها إن كانت مختلفة عندك في Database ثم Functions)
+const RPC = {
+  register: { name: "register_for_activity", arg: "p_activity_id" },
+  review: { name: "review_registration", regArg: "p_registration_id", statusArg: "p_status" },
+};
+
+const configured = !SUPABASE_URL.includes("YOUR-PROJECT") && !SUPABASE_ANON_KEY.includes("YOUR-ANON");
+const sb = configured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+/* ===================== الأيقونات (Lucide) ===================== */
+const L = window.lucideReact || {};
+const pick = (...names) => names.map((n) => L[n] || L.Circle || (() => null));
+const [Home, Compass, CalendarDays, Rocket, FolderHeart, Star, Award, Sparkles, Cpu, Briefcase, Palette, FlaskConical,
+  X, Clock, MapPin, Users, Loader2, CheckCircle2, Lightbulb, Target, ChevronLeft, Trophy, Flame, ShieldCheck, XCircle,
+  Inbox, LogOut, Mail, Lock, User, Plus, Send] = pick("Home", "Compass", "CalendarDays", "Rocket", "FolderHeart", "Star", "Award",
+  "Sparkles", "Cpu", "Briefcase", "Palette", "FlaskConical", "X", "Clock", "MapPin", "Users", "Loader2", "CheckCircle2",
+  "Lightbulb", "Target", "ChevronLeft", "Trophy", "Flame", "ShieldCheck", "XCircle", "Inbox", "LogOut", "Mail", "Lock", "User", "Plus", "Send");
+
+const { useState, useEffect, useCallback } = React;
+
+/* ===================== أدوات مساعدة ===================== */
+const ar = (n) => Number(n).toLocaleString("ar-EG");
+const fmtDate = (d) => new Date(d).toLocaleString("ar-EG", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" });
+const levelGoal = (p) => (p < 500 ? 500 : p < 1000 ? 1000 : null);
+
+const toArabicError = (error) => {
+  const m = (error?.message || "").toLowerCase();
+  if (m.includes("invalid login")) return "البريد أو كلمة المرور غير صحيحة.";
+  if (m.includes("already registered")) return "هذا البريد مسجّل مسبقاً، جرّبي تسجيل الدخول.";
+  if (m.includes("password") && m.includes("6")) return "كلمة المرور يجب ألا تقل عن ٦ أحرف.";
+  if (m.includes("email not confirmed")) return "أكّدي بريدك من الرسالة التي وصلتك أولاً.";
+  if (m.includes("capacity") || m.includes("full") || m.includes("مكتمل")) return "اكتمل عدد المقاعد.";
+  if (m.includes("already") || m.includes("duplicate") || m.includes("مسبق")) return "لديك طلب تسجيل سابق في هذا النشاط.";
+  if (m.includes("jwt") || m.includes("not authenticated")) return "انتهت الجلسة، سجّلي الدخول من جديد.";
+  if (m.includes("row-level security") || m.includes("permission denied")) return "ليس لديك صلاحية لهذه العملية، تأكدي من سياسات القاعدة (RLS).";
+  console.error(error);
+  return "حدث خطأ، حاولي مرة أخرى. (" + (error?.message || "") + ")";
+};
+
+/* ===================== دوال الربط بـ Supabase ===================== */
+async function registerForActivity(activityId) {
+  const { data, error } = await sb.rpc(RPC.register.name, { [RPC.register.arg]: activityId });
+  return error ? { ok: false, message: toArabicError(error) } : { ok: true, data };
+}
+async function reviewRegistration(registrationId, status) {
+  const { data, error } = await sb.rpc(RPC.review.name, { [RPC.review.regArg]: registrationId, [RPC.review.statusArg]: status });
+  return error ? { ok: false, message: toArabicError(error) } : { ok: true, data };
+}
+async function fetchMyRegistrations() {
+  const { data, error } = await sb.from("registrations").select("id, activity_id, status");
+  return error ? { ok: false, message: toArabicError(error), data: [] } : { ok: true, data };
+}
+async function fetchPendingRegistrations() {
+  const { data, error } = await sb.from("registrations")
+    .select("id, status, created_at, profiles(full_name), activities(title_ar)")
+    .eq("status", "pending").order("created_at", { ascending: true });
+  return error ? { ok: false, message: toArabicError(error), data: [] } : { ok: true, data };
+}
+async function fetchActivities() {
+  const { data, error } = await sb.from("activities")
+    .select("id, title_ar, organizer_ar, location_ar, starts_at, capacity, points_reward")
+    .order("starts_at", { ascending: true });
+  return error ? { ok: false, message: toArabicError(error), data: [] } : { ok: true, data };
+}
+async function fetchProfile(uid) {
+  const { data, error } = await sb.from("profiles").select("full_name, role, points, level, school_id").eq("id", uid).single();
+  return error ? { ok: false, message: toArabicError(error) } : { ok: true, data };
+}
+
+async function fetchCategories() {
+  const { data, error } = await sb.from("categories").select("id, title_ar, sort_order").eq("is_active", true).order("sort_order", { ascending: true });
+  return error ? { ok: false, message: toArabicError(error), data: [] } : { ok: true, data };
+}
+async function fetchSchoolActivities(schoolId) {
+  let q = sb.from("activities").select("id, title_ar, starts_at, points_reward, categories(title_ar)").order("starts_at", { ascending: false });
+  if (schoolId) q = q.eq("school_id", schoolId);
+  const { data, error } = await q;
+  return error ? { ok: false, message: toArabicError(error), data: [] } : { ok: true, data };
+}
+async function createActivity(row) {
+  const { error } = await sb.from("activities").insert(row);
+  return error ? { ok: false, message: toArabicError(error) } : { ok: true };
+}
+
+/* ===================== المحتوى الثابت ===================== */
+const NAV = [
+  { id: "home", label: "الرئيسية", icon: Home },
+  { id: "discover", label: "اكتشفي المجالات", icon: Compass },
+  { id: "activities", label: "الأنشطة المدرسية", icon: CalendarDays },
+  { id: "opportunities", label: "الفرص الخارجية", icon: Rocket },
+  { id: "portfolio", label: "ملف إنجازاتي", icon: FolderHeart },
+];
+
+const ADMIN_NAV = [
+  { id: "review", label: "طلبات التسجيل", icon: Inbox },
+  { id: "add", label: "إضافة نشاط جديد", icon: Plus },
+];
+
+const CATEGORIES = [
+  { id: "ai", title: "الذكاء الاصطناعي والتكنولوجيا", short: "تعلّمي كيف تفكّر الآلة وابني حلولاً ذكية.", icon: Cpu, grad: "from-indigo-500 to-violet-600", soft: "bg-indigo-50 text-indigo-700",
+    intro: "مجال يجمع بين البرمجة والبيانات لبناء أنظمة تتعلم وتتخذ قرارات، من المساعدات الصوتية إلى التطبيقات الطبية. وهو من أسرع المجالات نمواً في المملكة ضمن رؤية 2030.",
+    skills: ["أساسيات البرمجة بلغة بايثون", "فهم البيانات وتحليلها", "التفكير المنطقي وحل المشكلات"],
+    projects: ["بناء روبوت محادثة بسيط يجيب عن أسئلة زميلاتك عن المدرسة", "تطبيق يصنّف صور النباتات باستخدام نموذج جاهز"] },
+  { id: "biz", title: "إدارة الأعمال وريادة الأعمال", short: "حوّلي فكرتك إلى مشروع حقيقي له عملاء.", icon: Briefcase, grad: "from-fuchsia-500 to-pink-500", soft: "bg-pink-50 text-pink-700",
+    intro: "مجال يعلّمك كيف تكتشفين حاجة في السوق وتبنين لها منتجاً أو خدمة، وتديرين الفريق والميزانية. مناسب لمن تحب القيادة والمبادرة.",
+    skills: ["دراسة احتياج العملاء", "التسعير وإدارة الميزانية", "العرض التقديمي وإقناع المستثمر"],
+    projects: ["إطلاق مشروع مصغّر في المعرض المدرسي مع خطة تسويق", "إعداد نموذج عمل تجاري لفكرة من اختيارك"] },
+  { id: "design", title: "التصميم والفنون الإبداعية", short: "عبّري عن أفكارك بالصورة والشكل واللون.", icon: Palette, grad: "from-purple-500 to-fuchsia-500", soft: "bg-purple-50 text-purple-700",
+    intro: "مجال يحوّل الأفكار إلى تجارب بصرية: هويات وواجهات تطبيقات ورسوم ومحتوى. يعتمد على الذوق والملاحظة بقدر ما يعتمد على الأدوات.",
+    skills: ["أساسيات التكوين والألوان والخطوط", "استخدام أداة تصميم مثل Figma أو Canva", "سرد القصة بصرياً"],
+    projects: ["تصميم هوية بصرية كاملة لنادٍ مدرسي", "تصميم نموذج أولي لشاشات تطبيق يخدم طالبات مدرستك"] },
+  { id: "research", title: "البحث العلمي والابتكار", short: "اطرحي سؤالاً، وصمّمي تجربة، واكتشفي الجواب.", icon: FlaskConical, grad: "from-violet-500 to-indigo-500", soft: "bg-violet-50 text-violet-700",
+    intro: "مجال يبدأ بسؤال ويمرّ بالملاحظة والتجربة وتحليل النتائج. يفتح لك باب المسابقات العلمية ومعارض الابتكار.",
+    skills: ["صياغة سؤال بحثي واضح", "تصميم تجربة وجمع البيانات", "كتابة ملخص علمي وعرض النتائج"],
+    projects: ["بحث ميداني عن عادات النوم لدى طالبات الصف الثالث الثانوي", "نموذج مبتكر لتقليل هدر المياه في المدرسة مع قياس الأثر"] },
+];
+const TINTS = ["bg-indigo-100 text-indigo-600", "bg-pink-100 text-pink-600", "bg-purple-100 text-purple-600", "bg-violet-100 text-violet-600"];
+const BADGES = [
+  { label: "أول خطوة", icon: Flame, cls: "bg-amber-100 text-amber-600" },
+  { label: "فضولية", icon: Sparkles, cls: "bg-pink-100 text-pink-600" },
+  { label: "مبادِرة", icon: Trophy, cls: "bg-indigo-100 text-indigo-600" },
+];
+
+/* ===================== المكوّنات ===================== */
+function Toast({ toast }) {
+  if (!toast) return null;
+  const err = toast.type === "err";
+  return (
+    <div role="status" className={`fixed bottom-24 left-1/2 z-[60] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-2xl px-5 py-3 font-bold text-white shadow-xl md:bottom-8 ${err ? "bg-rose-600" : "bg-indigo-900"}`}>
+      {err ? <XCircle size={18} /> : <CheckCircle2 size={18} />} <span>{toast.msg}</span>
+    </div>
+  );
+}
+
+function CategoryModal({ cat, onClose }) {
+  useEffect(() => {
+    const k = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const Icon = cat.icon;
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-indigo-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-6" onClick={onClose} role="dialog" aria-modal="true" aria-label={cat.title}>
+      <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white shadow-2xl sm:max-w-2xl sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+        <div className={`relative bg-gradient-to-l ${cat.grad} p-6 text-white`}>
+          <button onClick={onClose} aria-label="إغلاق" className="absolute left-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/20 hover:bg-white/30"><X size={20} /></button>
+          <div className="flex items-center gap-4">
+            <div className="rounded-2xl bg-white/20 p-3"><Icon size={30} /></div>
+            <h2 className="pl-12 text-xl font-bold leading-snug sm:text-2xl">{cat.title}</h2>
+          </div>
+        </div>
+        <div className="space-y-6 p-6">
+          <section>
+            <h3 className="mb-2 flex items-center gap-2 font-bold text-indigo-900"><Sparkles size={18} className="text-fuchsia-500" /> نبذة عن المجال</h3>
+            <p className="leading-8 text-slate-600">{cat.intro}</p>
+          </section>
+          <section>
+            <h3 className="mb-3 flex items-center gap-2 font-bold text-indigo-900"><Target size={18} className="text-indigo-500" /> ٣ مهارات أساسية ستتعلمينها</h3>
+            <ul className="space-y-2">
+              {cat.skills.map((s, i) => (
+                <li key={s} className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3 text-slate-700">
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${cat.soft}`}>{ar(i + 1)}</span>{s}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section>
+            <h3 className="mb-3 flex items-center gap-2 font-bold text-indigo-900"><Lightbulb size={18} className="text-amber-500" /> فكرتان لمشروعين عمليين</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {cat.projects.map((p) => <div key={p} className="rounded-2xl border border-purple-100 bg-purple-50/50 p-4 leading-7 text-slate-700">{p}</div>)}
+            </div>
+          </section>
+          <button onClick={onClose} className={`min-h-[48px] w-full rounded-xl bg-gradient-to-l ${cat.grad} font-bold text-white shadow-md`}>فهمت، تابعي الاستكشاف</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DiscoverSection({ onOpen }) {
+  return (
+    <section>
+      <h2 className="text-2xl font-bold text-indigo-950">اكتشفي المجالات</h2>
+      <p className="mb-5 mt-1 text-slate-500">اختاري مجالاً لتري مهاراته ومشاريعه قبل أن تقرّري.</p>
+      <div className="grid gap-5 sm:grid-cols-2">
+        {CATEGORIES.map((c) => {
+          const Icon = c.icon;
+          return (
+            <button key={c.id} onClick={() => onOpen(c)} className="group touch-manipulation rounded-3xl border border-purple-100 bg-white p-5 text-right shadow-sm transition active:scale-[0.98] hover:shadow-lg focus:outline-none focus:ring-2 focus:ring-purple-400">
+              <div className={`mb-4 inline-flex rounded-2xl bg-gradient-to-br ${c.grad} p-3 text-white shadow-md`}><Icon size={26} /></div>
+              <h3 className="mb-1 text-lg font-bold text-indigo-950">{c.title}</h3>
+              <p className="mb-4 leading-7 text-slate-500">{c.short}</p>
+              <span className="inline-flex items-center gap-1 text-sm font-bold text-purple-600">اعرفي المزيد <ChevronLeft size={16} /></span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+const BTN = {
+  idle: { t: "سجلي الآن", c: "bg-gradient-to-l from-indigo-600 to-purple-600 text-white shadow-md" },
+  loading: { t: "جارٍ إرسال الطلب...", c: "bg-purple-100 text-purple-700" },
+  pending: { t: "تم طلب التسجيل", c: "bg-emerald-50 text-emerald-700" },
+  approved: { t: "تم قبول تسجيلك", c: "bg-emerald-600 text-white" },
+  rejected: { t: "لم يُقبل الطلب", c: "bg-rose-50 text-rose-600" },
+};
+
+function ActivitiesSection({ activities, mine, loadingId, loaded, onRegister }) {
+  return (
+    <section>
+      <h2 className="text-2xl font-bold text-indigo-950">الأنشطة المدرسية</h2>
+      <p className="mb-5 mt-1 text-slate-500">ورش قادمة في مدرستك، سجّلي مقعدك الآن.</p>
+      {!loaded ? (
+        <div className="flex items-center gap-2 text-slate-500"><Loader2 size={18} className="animate-spin" /> جارٍ تحميل الأنشطة...</div>
+      ) : activities.length === 0 ? (
+        <div className="rounded-3xl border border-dashed border-purple-200 bg-white/70 p-10 text-center text-slate-500">لا توجد أنشطة متاحة حالياً.</div>
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-2">
+          {activities.map((a, i) => {
+            const st = mine[a.id];
+            const key = loadingId === a.id ? "loading" : st && st !== "cancelled" ? st : "idle";
+            const b = BTN[key];
+            return (
+              <article key={a.id} className="flex flex-col rounded-3xl border border-purple-100 bg-white p-5 shadow-sm">
+                <div className="mb-4 flex items-start gap-4">
+                  <div className={`rounded-2xl p-3 ${TINTS[i % TINTS.length]}`}><CalendarDays size={24} /></div>
+                  <div><h3 className="font-bold leading-snug text-indigo-950">{a.title_ar}</h3>{a.organizer_ar && <p className="text-sm text-slate-500">{a.organizer_ar}</p>}</div>
+                </div>
+                <ul className="mb-5 space-y-2 text-sm text-slate-600">
+                  <li className="flex items-center gap-2"><Clock size={16} className="text-purple-500" />{fmtDate(a.starts_at)}</li>
+                  {a.location_ar && <li className="flex items-center gap-2"><MapPin size={16} className="text-purple-500" />{a.location_ar}</li>}
+                  {a.capacity && <li className="flex items-center gap-2"><Users size={16} className="text-purple-500" />السعة: {ar(a.capacity)} مقعداً</li>}
+                  {a.points_reward > 0 && <li className="flex items-center gap-2"><Star size={16} className="text-amber-500" />{ar(a.points_reward)} نقطة عند القبول</li>}
+                </ul>
+                <button onClick={() => onRegister(a.id)} disabled={key !== "idle"} className={`mt-auto flex min-h-[48px] touch-manipulation items-center justify-center gap-2 rounded-xl font-bold transition ${b.c}`}>
+                  {key === "loading" && <Loader2 size={18} className="animate-spin" />}
+                  {(key === "pending" || key === "approved") && <CheckCircle2 size={18} />}
+                  {b.t}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ReviewPanel({ pending, loaded, busyId, onReview }) {
+  return (
+    <section>
+      <h2 className="text-2xl font-bold text-indigo-950">طلبات التسجيل</h2>
+      <p className="mb-5 mt-1 text-slate-500">راجعي الطلبات المعلّقة واقبليها أو ارفضيها.</p>
+      {!loaded ? (
+        <div className="flex items-center gap-2 text-slate-500"><Loader2 size={18} className="animate-spin" /> جارٍ التحميل...</div>
+      ) : pending.length === 0 ? (
+        <div className="flex flex-col items-center rounded-3xl border border-dashed border-purple-200 bg-white/70 px-6 py-14 text-center">
+          <div className="mb-3 rounded-2xl bg-purple-100 p-4 text-purple-600"><Inbox size={30} /></div>
+          <p className="font-bold text-indigo-950">لا توجد طلبات معلّقة</p>
+          <p className="mt-1 text-slate-500">ستظهر هنا طلبات الطالبات فور وصولها.</p>
+        </div>
+      ) : (
+        <ul className="space-y-3">
+          {pending.map((r) => {
+            const busy = busyId === r.id;
+            return (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-purple-100 bg-white p-4 shadow-sm">
+                <div>
+                  <p className="font-bold text-indigo-950">{r.profiles?.full_name || "طالبة"}</p>
+                  <p className="text-sm text-slate-500">{r.activities?.title_ar}</p>
+                </div>
+                <div className="flex gap-2">
+                  <button disabled={busy} onClick={() => onReview(r.id, "approved")} className="flex min-h-[44px] items-center gap-1 rounded-xl bg-emerald-600 px-4 font-bold text-white disabled:opacity-50">
+                    {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />} قبول
+                  </button>
+                  <button disabled={busy} onClick={() => onReview(r.id, "rejected")} className="flex min-h-[44px] items-center gap-1 rounded-xl bg-rose-50 px-4 font-bold text-rose-600 disabled:opacity-50">
+                    <XCircle size={16} /> رفض
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function AddActivityPanel({ categories, activities, publishing, loaded, onPublish }) {
+  const empty = { title_ar: "", category_id: "", points_reward: 0, starts_at: "" };
+  const [f, setF] = useState(empty);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const submit = async (e) => {
+    e.preventDefault();
+    const ok = await onPublish({
+      title_ar: f.title_ar.trim(),
+      category_id: f.category_id || null,
+      points_reward: Math.max(0, parseInt(f.points_reward, 10) || 0),
+      starts_at: new Date(f.starts_at).toISOString(),
+    });
+    if (ok) setF(empty);
+  };
+  const field = "w-full rounded-xl border border-purple-200 bg-white px-4 py-3 outline-none focus:ring-2 focus:ring-purple-400";
+  const label = "mb-1.5 block text-sm font-bold text-indigo-900";
+  const now = Date.now();
+  return (
+    <div className="space-y-10">
+      <section>
+        <h2 className="text-2xl font-bold text-indigo-950">إضافة نشاط جديد</h2>
+        <p className="mb-5 mt-1 text-slate-500">املئي البيانات واضغطي «نشر النشاط» ليظهر للطالبات فوراً.</p>
+        <form onSubmit={submit} className="grid gap-5 rounded-3xl border border-purple-100 bg-white p-6 shadow-sm sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className={label}>عنوان النشاط</label>
+            <input className={field} value={f.title_ar} onChange={set("title_ar")} placeholder="مثال: ورشة التصميم بالذكاء الاصطناعي" required />
+          </div>
+          <div>
+            <label className={label}>المجال</label>
+            <select className={field} value={f.category_id} onChange={set("category_id")} required>
+              <option value="">اختاري المجال</option>
+              {categories.map((c) => <option key={c.id} value={c.id}>{c.title_ar}</option>)}
+            </select>
+            {loaded && categories.length === 0 && <p className="mt-1 text-xs text-rose-600">لا توجد مجالات في قاعدة البيانات بعد.</p>}
+          </div>
+          <div>
+            <label className={label}>عدد النقاط عند القبول</label>
+            <input type="number" min="0" step="5" className={field} value={f.points_reward} onChange={set("points_reward")} required />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={label}>تاريخ ووقت البدء</label>
+            <input type="datetime-local" className={field} value={f.starts_at} onChange={set("starts_at")} required />
+          </div>
+          <div className="sm:col-span-2">
+            <button disabled={publishing} className="flex min-h-[48px] w-full touch-manipulation items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-indigo-600 to-purple-600 font-bold text-white shadow-md disabled:opacity-60">
+              {publishing ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+              {publishing ? "جارٍ النشر..." : "نشر النشاط"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section>
+        <h3 className="mb-4 text-xl font-bold text-indigo-950">الأنشطة المنشورة ({ar(activities.length)})</h3>
+        {!loaded ? (
+          <div className="flex items-center gap-2 text-slate-500"><Loader2 size={18} className="animate-spin" /> جارٍ التحميل...</div>
+        ) : activities.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-purple-200 bg-white/70 p-10 text-center text-slate-500">لم تنشري أي نشاط بعد.</div>
+        ) : (
+          <ul className="space-y-3">
+            {activities.map((a) => {
+              const upcoming = new Date(a.starts_at).getTime() >= now;
+              return (
+                <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-purple-100 bg-white p-4 shadow-sm">
+                  <div>
+                    <p className="font-bold text-indigo-950">{a.title_ar}</p>
+                    <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500">
+                      <span className="flex items-center gap-1"><Clock size={14} className="text-purple-500" />{fmtDate(a.starts_at)}</span>
+                      {a.categories?.title_ar && <span>{a.categories.title_ar}</span>}
+                      <span className="flex items-center gap-1"><Star size={14} className="text-amber-500" />{ar(a.points_reward)} نقطة</span>
+                    </p>
+                  </div>
+                  <span className={`rounded-full px-3 py-1 text-xs font-bold ${upcoming ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{upcoming ? "قادم" : "منتهٍ"}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function EmptyState({ icon: Icon, title, text }) {
+  return (
+    <div className="flex flex-col items-center rounded-3xl border border-dashed border-purple-200 bg-white/70 px-6 py-16 text-center">
+      <div className="mb-4 rounded-2xl bg-purple-100 p-4 text-purple-600"><Icon size={32} /></div>
+      <h2 className="mb-2 text-xl font-bold text-indigo-950">{title}</h2>
+      <p className="max-w-sm leading-7 text-slate-500">{text}</p>
+    </div>
+  );
+}
+
+function Shell({ children }) {
+  return (
+    <div dir="rtl" className="flex min-h-screen items-center justify-center bg-gradient-to-br from-purple-100 via-white to-pink-100 p-5">
+      {children}
+    </div>
+  );
+}
+
+function SetupWarning() {
+  return (
+    <Shell>
+      <div className="max-w-md rounded-3xl bg-white p-8 text-center shadow-xl">
+        <h1 className="mb-3 text-xl font-bold text-indigo-950">أكملي إعداد الاتصال</h1>
+        <p className="leading-8 text-slate-600">افتحي ملف index.html وعدّلي قيمتي <b>SUPABASE_URL</b> و<b>SUPABASE_ANON_KEY</b> في أول السكربت، ثم أعيدي تحميل الصفحة.</p>
+      </div>
+    </Shell>
+  );
+}
+
+function AuthScreen({ notify }) {
+  const [mode, setMode] = useState("in");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    if (mode === "in") {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) notify(toArabicError(error), "err");
+    } else {
+      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: name || "طالبة جديدة" } } });
+      if (error) notify(toArabicError(error), "err");
+      else if (!data.session) { notify("تم إنشاء الحساب. تحقّقي من بريدك لتأكيده ثم سجّلي الدخول."); setMode("in"); }
+    }
+    setBusy(false);
+  };
+
+  const field = "w-full rounded-xl border border-purple-200 bg-white py-3 pr-11 pl-4 outline-none focus:ring-2 focus:ring-purple-400";
+  return (
+    <Shell>
+      <form onSubmit={submit} className="w-full max-w-md space-y-4 rounded-3xl bg-white p-8 shadow-xl">
+        <div className="mb-2 flex items-center gap-3">
+          <div className="rounded-xl bg-gradient-to-br from-indigo-600 to-fuchsia-500 p-2 text-white"><Sparkles size={24} /></div>
+          <div><h1 className="text-xl font-bold text-indigo-950">منصة مواهب</h1><p className="text-sm text-slate-500">{mode === "in" ? "سجّلي دخولك للمتابعة" : "أنشئي حسابك الجديد"}</p></div>
+        </div>
+        {mode === "up" && (
+          <div className="relative"><User size={18} className="absolute right-4 top-1/2 -translate-y-1/2 text-purple-400" /><input className={field} placeholder="الاسم الكامل" value={name} onChange={(e) => setName(e.target.value)} required /></div>
+        )}
+        <div className="relative"><Mail size={18} className="absolute right-4 top-1/2 -translate-y-1/2 text-purple-400" /><input dir="ltr" type="email" className={field + " text-right"} placeholder="البريد الإلكتروني" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
+        <div className="relative"><Lock size={18} className="absolute right-4 top-1/2 -translate-y-1/2 text-purple-400" /><input dir="ltr" type="password" minLength={6} className={field + " text-right"} placeholder="كلمة المرور (٦ أحرف على الأقل)" value={password} onChange={(e) => setPassword(e.target.value)} required /></div>
+        <button disabled={busy} className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-indigo-600 to-purple-600 font-bold text-white shadow-md disabled:opacity-60">
+          {busy && <Loader2 size={18} className="animate-spin" />}{mode === "in" ? "تسجيل الدخول" : "إنشاء الحساب"}
+        </button>
+        <button type="button" onClick={() => setMode(mode === "in" ? "up" : "in")} className="w-full py-2 text-sm font-bold text-purple-600">
+          {mode === "in" ? "ليس لديك حساب؟ أنشئي حساباً" : "لديك حساب؟ سجّلي الدخول"}
+        </button>
+      </form>
+    </Shell>
+  );
+}
+
+/* ===================== التطبيق ===================== */
+function App() {
+  const [session, setSession] = useState(undefined);
+  const [profile, setProfile] = useState(null);
+  const [view, setView] = useState("home");
+  const [selected, setSelected] = useState(null);
+  const [activities, setActivities] = useState([]);
+  const [mine, setMine] = useState({});
+  const [pending, setPending] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [schoolActs, setSchoolActs] = useState([]);
+  const [adminView, setAdminView] = useState("review");
+  const [publishing, setPublishing] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadingId, setLoadingId] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+  const [toast, setToast] = useState(null);
+
+  const notify = useCallback((msg, type = "ok") => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500); }, []);
+
+  useEffect(() => {
+    sb.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: sub } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  const isAdmin = profile && ["school_admin", "platform_admin"].includes(profile.role);
+
+  const refresh = useCallback(async (uid) => {
+    const p = await fetchProfile(uid);
+    if (!p.ok) { notify(p.message, "err"); setLoaded(true); return; }
+    setProfile(p.data);
+    const admin = ["school_admin", "platform_admin"].includes(p.data.role);
+    if (admin) {
+      const [r, c, sa] = await Promise.all([fetchPendingRegistrations(), fetchCategories(), fetchSchoolActivities(p.data.school_id)]);
+      if (!r.ok) notify(r.message, "err");
+      if (!sa.ok) notify(sa.message, "err");
+      setPending(r.data); setCategories(c.data); setSchoolActs(sa.data);
+    } else {
+      const [a, m] = await Promise.all([fetchActivities(), fetchMyRegistrations()]);
+      if (!a.ok) notify(a.message, "err");
+      setActivities(a.data);
+      setMine(Object.fromEntries(m.data.map((r) => [r.activity_id, r.status])));
+    }
+    setLoaded(true);
+  }, [notify]);
+
+  useEffect(() => {
+    if (session) { setLoaded(false); refresh(session.user.id); }
+    else { setProfile(null); setLoaded(false); }
+  }, [session, refresh]);
+
+  const register = async (id) => {
+    setLoadingId(id);
+    const res = await registerForActivity(id);
+    setLoadingId(null);
+    if (res.ok) { notify("تم إرسال طلب التسجيل بنجاح"); refresh(session.user.id); } else notify(res.message, "err");
+  };
+  const review = async (regId, status) => {
+    setBusyId(regId);
+    const res = await reviewRegistration(regId, status);
+    setBusyId(null);
+    if (res.ok) { notify(status === "approved" ? "تم قبول الطلب" : "تم رفض الطلب"); refresh(session.user.id); } else notify(res.message, "err");
+  };
+  const publish = async (form) => {
+    if (!profile.school_id) { notify("حسابك غير مرتبط بمدرسة. اربطيه من جدول profiles أولاً.", "err"); return false; }
+    setPublishing(true);
+    const res = await createActivity({ ...form, school_id: profile.school_id, created_by: session.user.id });
+    setPublishing(false);
+    if (res.ok) { notify("تم نشر النشاط بنجاح"); await refresh(session.user.id); return true; }
+    notify(res.message, "err");
+    return false;
+  };
+  const signOut = () => sb.auth.signOut();
+
+  if (session === undefined) return <Shell><Loader2 size={32} className="animate-spin text-purple-500" /></Shell>;
+  if (!session) return <><AuthScreen notify={notify} /><Toast toast={toast} /></>;
+  if (!profile) return <><Shell><Loader2 size={32} className="animate-spin text-purple-500" /></Shell><Toast toast={toast} /></>;
+
+  const points = profile.points || 0;
+  const goal = levelGoal(points);
+  const first = (profile.full_name || "").split(" ")[0];
+
+  return (
+    <div dir="rtl" className="flex min-h-screen bg-gradient-to-br from-purple-50 via-white to-pink-50 text-slate-800">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-l border-purple-100 bg-white p-5 md:flex">
+        <div className="mb-8 flex items-center gap-3">
+          <div className="rounded-xl bg-gradient-to-br from-indigo-600 to-fuchsia-500 p-2 text-white"><Sparkles size={22} /></div>
+          <div><p className="font-bold leading-tight text-indigo-950">منصة مواهب</p><p className="text-xs text-slate-400">اكتشفي موهبتك</p></div>
+        </div>
+        <nav className="space-y-1">
+          {(isAdmin ? ADMIN_NAV : NAV).map(({ id, label, icon: Icon }) => {
+            const cur = isAdmin ? adminView : view;
+            return (
+              <button key={id} onClick={() => (isAdmin ? setAdminView(id) : setView(id))} className={`flex min-h-[48px] w-full items-center gap-3 rounded-xl px-4 font-medium transition ${cur === id ? "bg-gradient-to-l from-indigo-600 to-purple-600 text-white shadow-md" : "text-slate-600 hover:bg-purple-50"}`}>
+                <Icon size={20} /> {label}
+              </button>
+            );
+          })}
+        </nav>
+        <button onClick={signOut} className="mt-auto flex min-h-[44px] items-center gap-2 rounded-xl px-4 font-medium text-slate-500 hover:bg-purple-50"><LogOut size={18} /> تسجيل الخروج</button>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col pb-24 md:pb-0">
+        <header className="border-b border-purple-100 bg-white/80 px-5 py-4 backdrop-blur md:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-pink-400 to-purple-500 text-lg font-bold text-white">{(profile.full_name || "؟").charAt(0)}</div>
+              <div>
+                <p className="font-bold text-indigo-950">{profile.full_name}</p>
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                  {isAdmin ? <><ShieldCheck size={12} /> مشرفة</> : <><Compass size={12} /> المستوى: {profile.level}</>}
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {!isAdmin && (
+                <>
+                  <div className="hidden items-center gap-2 lg:flex" aria-label="الأوسمة">
+                    {BADGES.map(({ label, icon: Icon, cls }) => <div key={label} title={label} className={`flex h-10 w-10 items-center justify-center rounded-full ${cls}`}><Icon size={18} /></div>)}
+                  </div>
+                  <div className="flex items-center gap-2 rounded-2xl bg-gradient-to-l from-amber-50 to-pink-50 px-4 py-2 ring-1 ring-amber-200">
+                    <Star size={20} className="fill-amber-400 text-amber-500" />
+                    <span className="text-sm text-slate-600">نقاطي:</span>
+                    <span className="text-lg font-bold text-indigo-950">{ar(points)}</span>
+                  </div>
+                </>
+              )}
+              <button onClick={signOut} className="flex h-11 w-11 items-center justify-center rounded-xl bg-purple-50 text-purple-600 md:hidden" aria-label="تسجيل الخروج"><LogOut size={18} /></button>
+            </div>
+          </div>
+          {!isAdmin && goal && (
+            <div className="mt-3 flex items-center gap-3">
+              <Award size={16} className="text-purple-500" />
+              <div className="h-2 flex-1 overflow-hidden rounded-full bg-purple-100"><div className="h-full rounded-full bg-gradient-to-l from-indigo-500 to-pink-400 transition-all duration-700" style={{ width: `${Math.min(100, (points / goal) * 100)}%` }} /></div>
+              <span className="text-xs text-slate-500">{ar(goal - points)} نقطة للمستوى التالي</span>
+            </div>
+          )}
+        </header>
+
+        <main className="flex-1 space-y-12 p-5 md:p-8">
+          {isAdmin ? (
+            adminView === "add"
+              ? <AddActivityPanel categories={categories} activities={schoolActs} publishing={publishing} loaded={loaded} onPublish={publish} />
+              : <ReviewPanel pending={pending} loaded={loaded} busyId={busyId} onReview={review} />
+          ) : (
+            <>
+              {view === "home" && (
+                <>
+                  <div className="rounded-3xl bg-gradient-to-l from-indigo-600 via-purple-600 to-fuchsia-500 p-6 text-white shadow-lg">
+                    <h1 className="text-2xl font-bold">أهلاً {first}، ماذا تودّين اكتشافه اليوم؟</h1>
+                    <p className="mt-2 max-w-xl leading-7 text-white/85">جرّبي مجالاً جديداً، وسجّلي في ورشة، واجمعي نقاطاً تقرّبك من المستوى التالي.</p>
+                  </div>
+                  <DiscoverSection onOpen={setSelected} />
+                  <ActivitiesSection activities={activities} mine={mine} loadingId={loadingId} loaded={loaded} onRegister={register} />
+                </>
+              )}
+              {view === "discover" && <DiscoverSection onOpen={setSelected} />}
+              {view === "activities" && <ActivitiesSection activities={activities} mine={mine} loadingId={loadingId} loaded={loaded} onRegister={register} />}
+              {view === "opportunities" && <EmptyState icon={Rocket} title="الفرص الخارجية" text="مسابقات ومعسكرات وبرامج من خارج المدرسة ستظهر هنا في المرحلة القادمة." />}
+              {view === "portfolio" && <EmptyState icon={FolderHeart} title="ملف إنجازاتي" text="شهاداتك ومشاريعك وأوسمتك ستُجمع هنا. ابدئي بالتسجيل في أول ورشة." />}
+            </>
+          )}
+        </main>
+      </div>
+
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex justify-around border-t border-purple-100 bg-white px-1 py-2 md:hidden">
+        {(isAdmin ? ADMIN_NAV : NAV).map(({ id, label, icon: Icon }) => {
+          const cur = isAdmin ? adminView : view;
+          return (
+            <button key={id} onClick={() => (isAdmin ? setAdminView(id) : setView(id))} className={`flex min-h-[48px] flex-1 flex-col items-center gap-1 rounded-lg py-1 text-[11px] font-medium ${cur === id ? "text-purple-700" : "text-slate-400"}`}>
+              <Icon size={20} /><span className="max-w-[88px] truncate">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <Toast toast={toast} />
+      {selected && <CategoryModal cat={selected} onClose={() => setSelected(null)} />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(configured ? <App /> : <SetupWarning />);
+</script>
+</body>
+</html>
